@@ -1,36 +1,132 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Подсчёт ЗП
 
-## Getting Started
+Веб-приложение для учёта занятий и заработка преподавателя. Может работать локально (с файлом SQLite) и в облаке на Vercel (через Turso).
 
-First, run the development server:
+## Что умеет
+
+- Группы со своими ставками и днями недели
+- Автоматически добавляет групповое занятие каждую неделю по расписанию
+- Расчёт сумм по формуле «ставка × активные ученики на дату»
+- Паузы и возвраты учеников (когда отвалился или вернулся)
+- Индивидуальные уроки, мастер-классы, отработки/замены
+- История по месяцам с фильтрами по типу/группе
+- Переключатель месяцев на дашборде + полоска с динамикой
+- Все суммы в гривнах
+
+---
+
+## Локальный запуск (на своём ПК)
+
+1. [Node.js](https://nodejs.org/) 18+
+2. Двойной клик на **`start.bat`** — поставит зависимости и запустит сервер.
+3. Открой [http://localhost:3000](http://localhost:3000).
+
+Данные в файле `data.db` рядом с проектом. Для бэкапа — просто скопируй файл.
+
+---
+
+## Деплой на Vercel (доступ из любого браузера)
+
+### Шаг 1. Создать облачную БД (Turso)
+
+[Turso](https://turso.tech) — бесплатный хостинг для libSQL (это и есть наш SQLite, только в облаке). Бесплатный тариф щедрый и нашего объёма хватит надолго.
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+# Установка CLI (один раз)
+curl -sSfL https://get.tur.so/install.sh | bash
+
+# Логин
+turso auth signup    # или login
+
+# Создать БД
+turso db create salary-tracker
+
+# Получить URL базы
+turso db show --url salary-tracker
+
+# Создать токен (нужен один раз, сохрани)
+turso db tokens create salary-tracker
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+> Можно сделать всё это и через веб-интерфейс на dashboard.turso.tech, без CLI.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### Шаг 2. Перенести существующие данные в облако
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+В корне проекта создай файл `.env.local`:
 
-## Learn More
+```env
+TURSO_DATABASE_URL=libsql://salary-tracker-<твой_логин>.turso.io
+TURSO_AUTH_TOKEN=eyJhbGc...
+```
 
-To learn more about Next.js, take a look at the following resources:
+Запусти миграцию:
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```bash
+node --env-file=.env.local scripts/migrate-to-turso.mjs
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Скрипт скопирует все группы, учеников, занятия и настройки из `data.db` в облако.
 
-## Deploy on Vercel
+### Шаг 3. Запушить в GitHub
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```bash
+git init
+git add .
+git commit -m "initial"
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+# Создай пустой репозиторий на GitHub: https://github.com/new
+# Скопируй URL и:
+git remote add origin https://github.com/<твой_логин>/salary-tracker.git
+git branch -M main
+git push -u origin main
+```
+
+### Шаг 4. Подключить к Vercel
+
+1. Зайди на [vercel.com/new](https://vercel.com/new)
+2. Импортируй репозиторий с GitHub
+3. **Environment Variables** → добавь те же две:
+   - `TURSO_DATABASE_URL`
+   - `TURSO_AUTH_TOKEN`
+4. Deploy
+
+Vercel даст URL вида `salary-tracker-xxx.vercel.app` — открывай хоть с телефона, хоть с компа, данные общие.
+
+### После деплоя
+
+- Любые изменения в коде → `git push` → Vercel пересоберёт автоматически.
+- Удалить локальный `data.db` можно (он не используется, когда заданы env-vars), но безопаснее оставить как бэкап.
+
+---
+
+## Команды
+
+```bash
+npm install      # поставить зависимости
+npm run dev      # дев-сервер (порт 3000)
+npm run build    # production-сборка
+npm start        # запуск production-сборки
+
+# Миграция локальных данных в Turso
+node --env-file=.env.local scripts/migrate-to-turso.mjs
+```
+
+## Как работает автоначисление групповых занятий
+
+Сумма за занятие = **ставка за ученика × кол-во активных учеников на дату**. Например: 55 ₴ × 8 учеников = 440 ₴.
+
+При каждом открытии приложения для каждой группы проверяется, какие занятия должны были быть по расписанию с даты начала учёта до сегодня. Недостающие добавляются автоматически с актуальной суммой.
+
+Если ученик ушёл — в карточке группы меню у ученика → «Поставить на паузу». Будущие занятия станут дешевле. Вернётся — «Вернуть в группу». Прошлые занятия не пересчитываются автоматически — для этого в **Настройках** есть кнопка «Пересчитать автозанятия» за период.
+
+Отменённое занятие — в **Истории** меню «...» → «Отменить». Сумма вычтется, запись зачёркнется.
+
+## Структура
+
+- `src/app/` — страницы (Главная, Группы, История, Настройки)
+- `src/components/` — React-компоненты
+- `src/lib/db.ts` — клиент libSQL (локальный файл или Turso)
+- `src/lib/queries.ts` — функции чтения данных
+- `src/lib/actions.ts` — Server Actions (мутации)
+- `src/lib/autopost.ts` — автогенерация и пересчёт групповых занятий
+- `scripts/migrate-to-turso.mjs` — миграция локальной БД в облако
